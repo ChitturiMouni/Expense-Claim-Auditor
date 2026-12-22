@@ -1,4 +1,4 @@
-const CACHE='meridian-expense-shell-v2';
+const CACHE='meridian-expense-shell-v3';
 const FILES=['./','./index.html','./style.css','./app.js','./i18n.js','./data.js','./engine.js','./receipt.js','./demo.js','./manifest.webmanifest','./icon.svg'];
 
 self.addEventListener('install',event=>{
@@ -7,6 +7,10 @@ self.addEventListener('install',event=>{
 
 self.addEventListener('activate',event=>{
   event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim()));
+});
+
+self.addEventListener('message',event=>{
+  if(event.data?.type==='SKIP_WAITING')self.skipWaiting();
 });
 
 self.addEventListener('fetch',event=>{

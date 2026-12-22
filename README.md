@@ -32,6 +32,14 @@ The app reads receipt images locally in the browser, then audits claims against 
 ## Deployment notes
 This is a working local backend starter, not a production hosting setup. It uses SQLite and has no email verification, password recovery, or role-specific claim access; invited workspace members currently have the same claim/policy access. The local URL is not reachable from other phones or the public internet. To use it from any mobile network, deploy behind HTTPS with persistent SQLite storage, set `EXPENSE_SECURE_COOKIE=1`, configure database backups, and add role-based access and account recovery. Do not expose the development server directly to the public internet.
 
+### GitHub updates
+
+The app header includes **Check updates**. It compares the commit reported by Render (`RENDER_GIT_COMMIT`), Vercel (`VERCEL_GIT_COMMIT_SHA`), or `EXPENSE_GIT_COMMIT` with the latest commit on the `main` branch of this GitHub repository.
+
+- Enable automatic Git deployments on Render or Vercel so pushing `main` updates the hosted app.
+- Set `EXPENSE_GIT_COMMIT` explicitly for hosting platforms that do not expose a standard Git commit environment variable.
+- The update check reports when the deployed host is behind GitHub. It does not pull or execute remote code inside a running server; deploy or pull the commit through the hosting platform first.
+
 ### Deploying on Render
 
 The root `render.yaml` configures a Python web service with a persistent disk for the SQLite database. In Render, create a **Blueprint** from this GitHub repository and deploy the `render.yaml` configuration. The service uses Render's `PORT` environment variable, binds to `0.0.0.0`, stores the database at `/var/data/expense.sqlite3`, and enables secure session cookies. Persistent disks require a paid Render service plan. Configure regular backups for the disk/database before using the app with important data.

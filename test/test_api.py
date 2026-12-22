@@ -2,6 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from http.cookiejar import CookieJar
@@ -213,6 +214,24 @@ class ApiTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as error:
             self.request(client, "/api/state", {"state": state, "version": 0}, "PUT")
         self.assertEqual(error.exception.code, 409)
+
+    def test_github_update_status_is_reported_for_authenticated_user(self):
+        client = self.client()
+        self.register(client, "admin@example.test", "Acme")
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({
+            "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "html_url": "https://github.com/ChitturiMouni/Expense-Claim-Auditor/commit/bbbbbbbb",
+            "commit": {"committer": {"date": "2026-12-22T12:00:00Z"}},
+        }).encode()
+        app.github_update_cache.clear()
+        app.github_update_cache.update({"expires": 0})
+        with mock.patch.dict(app.os.environ, {"EXPENSE_GIT_COMMIT": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}):
+            with mock.patch("api.server.urlopen", return_value=response):
+                status = json.load(self.request(client, "/api/update/status"))
+        self.assertTrue(status["updateAvailable"])
+        self.assertEqual(status["deployedCommit"], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        self.assertEqual(status["latestCommit"], "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
 
     def test_state_requires_authentication(self):
         with self.assertRaises(urllib.error.HTTPError) as error:

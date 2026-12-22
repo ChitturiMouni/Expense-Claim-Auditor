@@ -29,6 +29,7 @@ function setAccount(user){
  currentUser=user;$('appShell').hidden=false;$('authPanel').hidden=true;
  $('accountLabel').textContent=`${user.name} · ${user.workspace.name}`;$('accountLabel').hidden=false;
  $('logoutButton').hidden=false;$('inviteButton').hidden=user.role!='admin';
+ $('updateButton').hidden=false;
 }
 function reviewCard({c,f,pay,out,status,head,lineResults}){
  const lines=lineResults.map(line=>`<li><strong class="${line.out}">${LABEL[line.out]}</strong> · ${esc(line.d)} ${rs(line.amt)} — ${esc(line.reason)}</li>`).join('');
@@ -146,6 +147,38 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
 if(d.auth){renderAuth(d.auth);return}
 if(b.id=='inviteButton'){try{const result=await api('/api/invitations',{method:'POST',body:'{}'});window.prompt(`Share this one-use invitation to ${result.workspace}. It expires in ${result.expiresInHours} hours.`,result.code)}catch(error){say(error.message)}return}
 if(b.id=='logoutButton'){try{await api('/api/auth/logout',{method:'POST',body:'{}'});backendReady=false;currentUser=null;renderAuth()}catch(error){say(error.message)}return}
+if(b.dataset.reloadUpdate=='true'){
+ if(navigator.serviceWorker?.controller)navigator.serviceWorker.controller.postMessage({type:'SKIP_WAITING'});
+ setTimeout(()=>window.location.reload(),150);
+ return
+}
+if(b.id=='updateButton'){
+ b.disabled=true;
+ b.textContent='Checking…';
+ delete b.dataset.reloadUpdate;
+ try{
+  const status=await api('/api/update/status');
+  const registration='serviceWorker'in navigator?await navigator.serviceWorker.getRegistration():null;
+  await registration?.update();
+  if(status.updateAvailable){
+   b.textContent='Reload app';
+   b.dataset.reloadUpdate='true';
+   say(`A newer GitHub commit is available (${status.latestCommit.slice(0,7)}). Redeploy or pull it, then reload the app.`);
+  }else if(status.commitKnown){
+   b.textContent='Check updates';
+   say('The deployed app matches the latest GitHub commit.');
+  }else{
+   b.textContent='Check updates';
+   say(`Latest GitHub commit: ${status.latestCommit.slice(0,7)}. This deployment does not expose its commit ID.`);
+  }
+ }catch(error){
+  b.textContent='Check updates';
+  say(error.message);
+ }finally{
+  b.disabled=false;
+ }
+ return
+}
 if('employeeAdd'in d){
  const employee={id:$('employeeId').value.trim().toUpperCase(),n:$('employeeName').value.trim(),email:$('employeeEmail').value.trim(),dept:$('employeeDept').value.trim(),designation:$('employeeDesignation').value.trim(),city:$('employeeCity').value.trim(),m:$('employeeManager').value};
  if(!/^[A-Z0-9_-]{1,32}$/.test(employee.id)||!employee.n)return say('Enter a valid employee ID and name.');
