@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: meridian-expense-claim-auditor
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python api/server.py
+    disk:
+      name: expense-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: EXPENSE_DB_PATH
+        value: /var/data/expense.sqlite3
+      - key: EXPENSE_SECURE_COOKIE
+        value: "1"

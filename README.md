@@ -32,4 +32,10 @@ The app reads receipt images locally in the browser, then audits claims against 
 ## Deployment notes
 This is a working local backend starter, not a production hosting setup. It uses SQLite and has no email verification, password recovery, or role-specific claim access; invited workspace members currently have the same claim/policy access. The local URL is not reachable from other phones or the public internet. To use it from any mobile network, deploy behind HTTPS with persistent SQLite storage, set `EXPENSE_SECURE_COOKIE=1`, configure database backups, and add role-based access and account recovery. Do not expose the development server directly to the public internet.
 
+### Deploying on Render
+
+The root `render.yaml` configures a Python web service with a persistent disk for the SQLite database. In Render, create a **Blueprint** from this GitHub repository and deploy the `render.yaml` configuration. The service uses Render's `PORT` environment variable, binds to `0.0.0.0`, stores the database at `/var/data/expense.sqlite3`, and enables secure session cookies. Persistent disks require a paid Render service plan. Configure regular backups for the disk/database before using the app with important data.
+
+Vercel's Python functions expect a serverless application entrypoint; this project's `api/server.py` is a standalone HTTP server instead. Do not point Vercel at `test/test_api.py`—that file only contains the test suite.
+
 Receipt files are not uploaded or stored. OCR may be imperfect; review every extracted field before submitting. PDF OCR reads up to the first three pages.

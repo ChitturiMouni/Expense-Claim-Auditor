@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseReceiptText} from '../public/receipt.js';
+import {normalizeReceiptText,parseReceiptText} from '../public/receipt.js';
+
+test('normalizes invisible and whitespace-only OCR output', () => {
+  assert.equal(normalizeReceiptText(' \u200B\uFEFF\t \r\n\u200D '), '');
+  assert.equal(normalizeReceiptText('  Green Cafe  \r\nGrand   Total: 450'), 'Green Cafe\nGrand Total: 450');
+});
 
 test('parses common English receipt fields', () => {
   assert.deepEqual(parseReceiptText('Green Cafe\nBill No: RC-204\nMeal\nDate: 08/12/2026\nGrand Total: INR 1,234.50'), {
@@ -9,6 +14,27 @@ test('parses common English receipt fields', () => {
     cat: 'Meal',
     vendor: 'Green Cafe',
     date: '2026-12-08'
+  });
+});
+
+test('parses explicitly labeled claim details without guessing missing values', () => {
+  assert.deepEqual(parseReceiptText(
+    'Expense receipt\nBill number: RC-204\nDate: 08-12-2026\nTotal with GST: 1,234.50\n' +
+    'Amount before GST: 1,000.00\nNon-reimbursable amount: 50.00\nCity: Mysuru\n' +
+    'Hotel nights: 2\nAttendees: Alex, Sam\nBusiness purpose: Client workshop\nEmployee note: Late receipt'
+  ), {
+    amount: '1234.5',
+    exgst: '1000',
+    attendees: 'Alex, Sam',
+    purpose: 'Client workshop',
+    note: 'Late receipt',
+    bill: 'RC-204',
+    cat: 'Hotel',
+    vendor: 'Expense receipt',
+    nights: '2',
+    excluded: '50',
+    date: '2026-12-08',
+    city: 'Mysuru'
   });
 });
 

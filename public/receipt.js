@@ -37,6 +37,11 @@ function labeledAmount(text, labels) {
   return Number.isFinite(amount) && amount > 0 ? String(amount) : '';
 }
 
+function labeledText(text, labels) {
+  const match = text.match(new RegExp(`(?:${labels})\\s*[:：;=-]\\s*([^\\n]+)`, 'iu'));
+  return match?.[1]?.trim() || '';
+}
+
 function normalizeDigits(text) {
   return text.replace(/[०-९]/g, digit => String(digit.charCodeAt(0) - 0x0966))
     .replace(/[౦-౯]/g, digit => String(digit.charCodeAt(0) - 0x0c66));
@@ -72,6 +77,17 @@ function parseDate(text) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
+export function normalizeReceiptText(text) {
+  return String(text || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(line => line.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
 export function parseReceiptText(text) {
   const source = normalizeDigits(String(text || '').replace(/\r/g, '\n'));
   const result = {};
@@ -80,6 +96,12 @@ export function parseReceiptText(text) {
 
   const exgst = labeledAmount(source, String.raw`(?:subtotal|sub\s*total|taxable\s+value|amount\s+before\s+gst|total\s+(?:before|excluding|excl\.?)\s*gst|kar\s+yogya\s+(?:rashi|moolya)|kar\s+poorv\s+rashi|pannu\s+mundu\s+(?:mottam|viluva)|pannu\s+viluva|कर\s*योग्य\s*(?:राशि|मूल्य)|कर\s*पूर्व\s*राशि|పన్ను\s*ముందు\s*(?:మొత్తం|విలువ)|పన్ను\s*విలువ)`);
   if (exgst) result.exgst = exgst;
+  const attendees = labeledText(source, String.raw`(?:attendees?(?:\s+names?)?|attendee\s+names)`);
+  if (attendees) result.attendees = attendees;
+  const purpose = labeledText(source, String.raw`(?:business\s+purpose|purpose)`);
+  if (purpose) result.purpose = purpose;
+  const note = labeledText(source, String.raw`(?:employee\s+note|claimant\s+note)`);
+  if (note) result.note = note;
   const words = source.match(/(?:amount\s+in\s+words|in\s+words|rashi\s+shabdon\s+mein|aksharon\s+mein|mottam\s+aksharallo|mottam\s+aksharalalo|राशि\s+शब्दों\s+में|अक्षरों\s+में|మొత్తం\s+అక్షరాల్లో)\s*[:：-]?\s*([^\n]+)/iu);
   const wordsLine = words?.[1] || source.split('\n').find(line =>
     /(?:rupees?|रुपये|रुपया|రూపాయలు|మాత్రమే)/iu.test(line) && !/\d/.test(line)
@@ -89,7 +111,7 @@ export function parseReceiptText(text) {
     if (amountInWords) result.words = amountInWords;
   }
 
-  const bill = source.match(/(?:invoice|receipt|billu|bil|bill|rasid|raseed|parchi|inv|बिल|रसीद|ఇన్వాయిస్|బిల్లు)\s*(?:no\.?|number|sankhya|nambaru|namberu|num|#|संख्या|నంబరు|నం)?\s*[:#：-]?\s*([A-Z0-9][A-Z0-9/-]{2,})/iu);
+  const bill = source.match(/(?:invoice|receipt|billu|bill|bil|rasid|raseed|parchi|inv|बिल|रसीद|ఇన్వాయిస్|బిల్లు)[ \t]*(?:number|no\.?|sankhya|nambaru|namberu|num|#|संख्या|నంబరు|నం)?[ \t]*[:#：-]?[ \t]*([A-Z0-9][A-Z0-9/-]{2,})/iu);
   if (bill) result.bill = bill[1];
 
   const categoryText = source.toLowerCase();
@@ -112,7 +134,8 @@ export function parseReceiptText(text) {
   const invoiceName = source.match(/(?:bill\s*to|invoice\s*to|customer\s*name|employee\s*name|karmachari\s+ka\s+naam|udyogi\s+peru|कर्मचारी\s*का\s*नाम|कर्मचारी\s*नाम|ఉద్యోగి\s*పేరు)\s*[:：-]\s*([^\n]+)/iu);
   if (invoiceName) result.invname = invoiceName[1].trim().slice(0, 100);
 
-  const nights = source.match(/(\d{1,2})\s*(?:nights?|raatein?|raat|ratrulu|రాత్రులు|रातें?)/iu);
+  const nights = source.match(/(\d{1,2})\s*(?:nights?|raatein?|raat|ratrulu|రాత్రులు|रातें?)/iu) ||
+    source.match(/(?:hotel\s+)?nights?\s*[:：=-]?\s*(\d{1,2})/iu);
   if (nights) result.nights = nights[1];
 
   if (/breakfast\s+included|nashta\s+shamil|alpaharam\s+undi|నాశ్తా\s+శామిల్|नाश्ता\s+शामिल|అల్పాహారం\s+ఉంది/iu.test(source)) result.breakfast = 'Yes';
@@ -124,7 +147,7 @@ export function parseReceiptText(text) {
 
   const lines = source.split('\n').map(line => {
     const match = line.trim().match(/^(.{2,80}?)\s+(?:₹\s*|INR\s*|Rs\.?\s*)?([\d][\d,]*(?:\.\d{1,2})?)\s*$/iu);
-    if (!match || /subtotal|sub\s*total|tax|gst|total|balance|change|discount|\b(?:kul|dey|mott(?:am|ham)|pannu)\b|కుల\s*మొత్తం|మొత్తం|कुल|कर/iu.test(match[1])) return null;
+    if (!match || /subtotal|sub\s*total|tax|gst|total|balance|change|discount|non[-\s]?reimbursable|excluded\s+amount|hotel\s+nights?|\b(?:kul|dey|mott(?:am|ham)|pannu)\b|కుల\s*మొత్తం|మొత్తం|कुल|कर/iu.test(match[1])) return null;
     const amount = Number(match[2].replace(/,/g, ''));
     if (!Number.isFinite(amount) || amount <= 0) return null;
     return {d: match[1].trim(), amt: amount, nr: EXCLUDED_ITEM.test(match[1])};
@@ -134,10 +157,13 @@ export function parseReceiptText(text) {
     const excluded = lines.filter(line => line.nr).reduce((sum, line) => sum + line.amt, 0);
     if (excluded) result.excluded = String(Math.round(excluded * 100) / 100);
   }
+  const excluded = labeledAmount(source, String.raw`(?:non[-\s]?reimbursable(?:\s+amount)?|excluded\s+amount)`);
+  if (excluded) result.excluded = excluded;
 
   const date = parseDate(source);
   if (date) result.date = date;
-  const city = 'Mumbai,Delhi NCR,Bengaluru,Hyderabad,Chennai,Kolkata,Pune,Ahmedabad,Jaipur,Visakhapatnam,Kochi,Lucknow,Chandigarh'.split(',').find(name => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(source));
+  const city = labeledText(source, String.raw`city(?:\s+of\s+expense)?`) ||
+    'Mumbai,Delhi NCR,Bengaluru,Hyderabad,Chennai,Kolkata,Pune,Ahmedabad,Jaipur,Visakhapatnam,Kochi,Lucknow,Chandigarh'.split(',').find(name => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(source));
   if (city) result.city = city;
   return result;
 }

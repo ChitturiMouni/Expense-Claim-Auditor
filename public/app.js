@@ -1,6 +1,6 @@
 import {COMPANY,EMP,TRIPS,CATS,DEFAULTS,T1,T2,REF} from './data.js';
 import {audit,rs,name} from './engine.js';
-import {parseReceiptText} from './receipt.js';
+import {normalizeReceiptText,parseReceiptText} from './receipt.js';
 import {DEMO_CLAIMS} from './demo.js';
 import {getLanguage,localizeDOM,setLanguage,translate} from './i18n.js';
 let queue=[],S=structuredClone(DEFAULTS),employeeList=EMP.map(e=>({...e})),backendVersion=0,backendReady=false,currentUser=null,saveQueue=Promise.resolve();
@@ -121,9 +121,9 @@ async function read(file){if(file.size>10e6){say('Choose a file under 10 MB.');r
 processingReceipt=true;
 for(const key of 'vendor,bill,date,amount,exgst,excluded,city,nights,attendees,breakfast,words,unclear,cls,ref,gstin,invname,hash,cat'.split(','))delete draft[key];draft.lines=[];draft.hasReceipt=true;ocrText='';
 try{try{if(globalThis.crypto&&crypto.subtle)draft.hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))].map(b=>b.toString(16).padStart(2,'0')).join('')}catch{delete draft.hash}
-say('Preparing local multilingual OCR…');const text=await recognizeReceipt(file,await getOcrWorker());ocrText=text.trim();
+say('Preparing local multilingual OCR…');const text=await recognizeReceipt(file,await getOcrWorker());ocrText=normalizeReceiptText(text);
 const extracted=parseReceiptText(ocrText);Object.assign(draft,extracted);render();
-if(ocrText){$('view').insertAdjacentHTML('beforeend',`<details class="ocr-text"><summary>Recognized receipt text — check before submitting</summary><pre>${esc(ocrText)}</pre></details>`);say('Receipt read locally. Review and correct the fields before submitting.')}
+if(ocrText){$('view').insertAdjacentHTML('beforeend',`<details class="ocr-text" open><summary>Recognized receipt text — check before submitting</summary><pre>${esc(ocrText)}</pre></details>`);say(Object.keys(extracted).length?'Receipt read locally. Review and correct the extracted fields before submitting.':'Receipt text was recognized, but no claim fields matched. Check the text below and enter the details manually.')}
 else say('No readable text found. Enter the receipt details manually; the file is still marked as provided.')}
 catch(error){render();const detail=error instanceof Error?error.message:'OCR service unavailable';say(`Local OCR could not finish (${detail}). Enter the details manually; no receipt data was uploaded.`)}
 finally{processingReceipt=false}}
