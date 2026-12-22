@@ -3,8 +3,8 @@ import {REF,GST,EMP,TRIPS,CATS,cityTier} from './data.js';
 export const BAN=/\b(beer|wine|whisky|whiskey|rum|vodka|liquor|alcohol|cigarettes?|tobacco|gutka|mini ?bar|movie|in.?room entertainment|traffic fine|fines?|penalties?|personal (?:purchases?|items?|expenses?))\b|शराब|बीयर|तंबाकू|जुर्माना|निजी खरीद|व्यक्तिगत खरीद|మద్యం|బీర్|పొగాకు|వినోదం|జరిమానా|వ్యక్తిగత కొనుగోలు/i;
 export const rs=n=>'₹'+(+n||0).toLocaleString('en-IN',{maximumFractionDigits:2}),
 norm=s=>String(s||'').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,''),
-name=id=>(EMP.find(e=>e.id==id)||{}).n||id;
-export function audit(S){const p=S.p,sum={},seen=[],month={};
+name=(id,employees=EMP)=>(employees.find(e=>e.id==id)||{}).n||id;
+export function audit(S,employees=EMP){const p=S.p,sum={},seen=[],month={};
 return S.claims.map(c=>{const f=[],add=(r,o,t)=>f.push([r,o,t]),amt=+c.amount||0,t=TRIPS[c.trip],city=(c.city||t?.[1]||'').trim().toLowerCase(),tier=cityTier(city),live=c.act!='Reject';
 const lines=c.lines||[],ex9=lines.length?lines.filter(l=>l.nr||BAN.test(l.d)).reduce((s,l)=>s+(+l.amt||0),0):+c.excluded||0;
 let pay=Math.max(0,amt-ex9);
@@ -22,12 +22,12 @@ if(!t)add('P11','INFO','No trip, client or project named');
 else{if(t[4]!=c.emp)add('Trip','INFO','Trip is assigned to another employee');if(c.date&&(c.date<t[2]||c.date>t[3]))add('Trip','INFO','Date is outside the trip or project dates')}
 if(ex9)add('P9',pay?'PART':'NR',`${rs(ex9)} of non-reimbursable items removed`);
 const dup=live&&seen.find(d=>(norm(c.bill)&&norm(c.bill)==norm(d.bill))||(norm(c.vendor)&&norm(c.vendor)==norm(d.vendor)&&c.date==d.date&&amt==+d.amount)||(c.hash&&c.hash==d.hash));
-if(dup){add('P10','DUP',`Matches claim #${dup.id} by ${name(dup.emp)}`);pay=0}
+if(dup){add('P10','DUP',`Matches claim #${dup.id} by ${name(dup.emp,employees)}`);pay=0}
 if(c.cat=='Hotel'){const n=+c.nights,lim=p['hotel_tier'+tier],ex=(+c.exgst||0)*(amt?Math.max(0,amt-ex9)/amt:0);
 if(!n||!ex)add('P3','INFO','Enter nights and amount before GST');
 else if(ex>lim*n){add('P3','OVER',`Tier ${tier}: ${rs(ex)} before GST against ${rs(lim)} × ${n} night(s)`);pay*=lim*n/ex}
 if(String(c.gstin||'').toUpperCase()!=GST)add('P3','INFO','Company GSTIN is missing or different');
-if(!norm(c.invname).includes(norm(name(c.emp))))add('P3','INFO','Employee name is missing or different on the invoice')}
+if(!norm(c.invname).includes(norm(name(c.emp,employees))))add('P3','INFO','Employee name is missing or different on the invoice')}
 if(c.cat=='Meal'&&c.breakfast=='Yes'&&S.claims.some(h=>{const gap=(Date.parse(h.date)-Date.parse(c.date))/864e5;return h.cat=='Hotel'&&h.breakfast=='Yes'&&h.act!='Reject'&&h.emp==c.emp&&gap>=0&&gap<(+h.nights||1)})){add('P4','NR','The hotel invoice already includes breakfast');pay=0}
 if(c.cat=='Meal')cap([c.emp,c.date,city,'M'],p['meals_tier'+tier],'P4',`Tier ${tier} daily meal`);
 if(c.cat=='Local travel')cap([c.emp,c.date,city,'L'],p.local_travel,'P6','Daily local travel');

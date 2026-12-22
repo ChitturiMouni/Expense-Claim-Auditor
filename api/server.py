@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -13,7 +14,7 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +24,42 @@ SESSION_SECONDS = 60 * 60 * 24 * 7
 PASSWORD_ITERATIONS = 310_000
 MAX_BODY = 2 * 1024 * 1024
 EMAIL_RE = re.compile(r"^[^@\s]{1,128}@[^@\s]{1,190}\.[^@\s]{2,}$")
+CLAIM_AUDIT_FIELDS = {
+    "emp": "employee",
+    "trip": "trip/project",
+    "cat": "category",
+    "vendor": "vendor",
+    "bill": "bill number",
+    "date": "expense date",
+    "amount": "claim amount",
+    "amt": "eligible amount",
+    "exgst": "amount before GST",
+    "excluded": "excluded amount",
+    "hasReceipt": "receipt included",
+    "nights": "hotel nights",
+    "city": "city",
+    "attendees": "attendees",
+    "purpose": "business purpose",
+    "breakfast": "breakfast included",
+    "words": "amount in words",
+    "unclear": "unclear receipt details",
+    "cls": "travel class",
+    "ref": "approval reference",
+    "gstin": "invoice GSTIN",
+    "invname": "invoice employee name",
+    "lines": "line items",
+    "note": "employee note",
+    "act": "decision",
+    "fh": "finance approval",
+}
+EMPLOYEE_AUDIT_FIELDS = {
+    "n": "name",
+    "email": "email",
+    "dept": "department",
+    "designation": "designation",
+    "city": "city",
+    "m": "manager",
+}
 
 
 @contextmanager
@@ -81,7 +118,72 @@ def initialize() -> None:
                 created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 expires_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS employee_profiles (
+                workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                employee_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL,
+                department TEXT NOT NULL,
+                designation TEXT NOT NULL,
+                city TEXT NOT NULL,
+                manager_id TEXT NOT NULL,
+                PRIMARY KEY (workspace_id, employee_id)
+            );
+            CREATE TABLE IF NOT EXISTS expense_claims (
+                workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                claim_id TEXT NOT NULL,
+                employee_id TEXT NOT NULL,
+                expense_date TEXT NOT NULL,
+                category TEXT NOT NULL,
+                vendor TEXT NOT NULL,
+                bill_number TEXT NOT NULL,
+                amount REAL NOT NULL,
+                claim_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (workspace_id, claim_id)
+            );
+            CREATE TABLE IF NOT EXISTS expense_receipts (
+                workspace_id TEXT NOT NULL,
+                claim_id TEXT NOT NULL,
+                has_receipt INTEGER NOT NULL,
+                file_hash TEXT NOT NULL,
+                receipt_details_json TEXT NOT NULL,
+                PRIMARY KEY (workspace_id, claim_id),
+                FOREIGN KEY (workspace_id, claim_id)
+                    REFERENCES expense_claims(workspace_id, claim_id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS claim_payments (
+                workspace_id TEXT NOT NULL,
+                claim_id TEXT NOT NULL,
+                employee_id TEXT NOT NULL,
+                amount REAL NOT NULL,
+                paid_date TEXT NOT NULL,
+                reference TEXT NOT NULL,
+                recorded_by TEXT NOT NULL,
+                PRIMARY KEY (workspace_id, claim_id),
+                FOREIGN KEY (workspace_id, claim_id)
+                    REFERENCES expense_claims(workspace_id, claim_id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS activity_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                actor_user_id TEXT NOT NULL,
+                actor_name TEXT NOT NULL,
+                actor_email TEXT NOT NULL,
+                action TEXT NOT NULL,
+                entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                field TEXT NOT NULL,
+                before_json TEXT,
+                after_json TEXT,
+                summary TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
+            CREATE INDEX IF NOT EXISTS claims_by_employee
+                ON expense_claims(workspace_id, employee_id, expense_date);
+            CREATE INDEX IF NOT EXISTS activity_by_workspace
+                ON activity_log(workspace_id, id DESC);
             """
         )
 
@@ -106,8 +208,8 @@ class ApiError(Exception):
 class ExpenseHandler(BaseHTTPRequestHandler):
     server_version = "ExpenseAuditor"
 
-    def log_message(self, _format: str, *_args: object) -> None:
-        return
+    def log_message(self, format: str, *args: object) -> None:
+        _ = format, args
 
     def send_json(self, status: int, data: object, cookie: str | None = None) -> None:
         body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
@@ -236,7 +338,72 @@ class ExpenseHandler(BaseHTTPRequestHandler):
                     ).fetchone()
                     state = json.loads(row["state_json"]) if row else None
                     version = row["version"] if row else 0
+                    if state is not None:
+                        employees = db.execute(
+                            "SELECT employee_id AS id, name AS n, email, department AS dept, "
+                            "designation, city, manager_id AS m FROM employee_profiles "
+                            "WHERE workspace_id = ? ORDER BY employee_id",
+                            (user["workspace_id"],),
+                        ).fetchall()
+                        if employees:
+                            state["employees"] = [dict(employee) for employee in employees]
                     self.send_json(HTTPStatus.OK, {"state": state, "version": version})
+                    return
+                if path == "/api/activity":
+                    user = self.current_user(db)
+                    if user is None:
+                        raise ApiError(HTTPStatus.UNAUTHORIZED, "Sign in to continue.")
+                    try:
+                        limit = int(parse_qs(urlsplit(self.path).query).get("limit", ["100"])[0])
+                    except ValueError as exc:
+                        raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid activity limit.") from exc
+                    if not 1 <= limit <= 200:
+                        raise ApiError(HTTPStatus.BAD_REQUEST, "Activity limit must be between 1 and 200.")
+                    rows = db.execute(
+                        "SELECT id, actor_name, actor_email, action, entity_type, entity_id, "
+                        "field, before_json, after_json, summary, created_at "
+                        "FROM activity_log WHERE workspace_id = ? ORDER BY id DESC LIMIT ?",
+                        (user["workspace_id"], limit),
+                    ).fetchall()
+                    activities = [
+                        {
+                            "id": row["id"],
+                            "actorName": row["actor_name"],
+                            "actorEmail": row["actor_email"],
+                            "action": row["action"],
+                            "entityType": row["entity_type"],
+                            "entityId": row["entity_id"],
+                            "field": row["field"],
+                            "before": json.loads(row["before_json"]) if row["before_json"] is not None else None,
+                            "after": json.loads(row["after_json"]) if row["after_json"] is not None else None,
+                            "summary": row["summary"],
+                            "createdAt": row["created_at"],
+                        }
+                        for row in rows
+                    ]
+                    self.send_json(HTTPStatus.OK, {"activities": activities})
+                    return
+                if path == "/api/members":
+                    user = self.current_user(db)
+                    if user is None:
+                        raise ApiError(HTTPStatus.UNAUTHORIZED, "Sign in to continue.")
+                    rows = db.execute(
+                        "SELECT u.id, u.display_name, u.email, u.created_at, m.role "
+                        "FROM memberships m JOIN users u ON u.id = m.user_id "
+                        "WHERE m.workspace_id = ? ORDER BY u.display_name COLLATE NOCASE",
+                        (user["workspace_id"],),
+                    ).fetchall()
+                    members = [
+                        {
+                            "name": row["display_name"],
+                            "email": row["email"],
+                            "role": row["role"],
+                            "createdAt": row["created_at"],
+                            "isCurrentUser": row["id"] == user["id"],
+                        }
+                        for row in rows
+                    ]
+                    self.send_json(HTTPStatus.OK, {"members": members})
                     return
                 raise ApiError(HTTPStatus.NOT_FOUND, "API route not found.")
         except ApiError as exc:
@@ -277,7 +444,7 @@ class ExpenseHandler(BaseHTTPRequestHandler):
             self.send_error_json(exc.status, exc.message)
         except sqlite3.IntegrityError:
             self.send_error_json(HTTPStatus.CONFLICT, "That email address is already registered.")
-        except (OSError, sqlite3.Error):
+        except sqlite3.Error:
             self.send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, "The database request failed.")
 
     def session_token(self) -> str | None:
@@ -383,6 +550,160 @@ class ExpenseHandler(BaseHTTPRequestHandler):
             (user_id,),
         ).fetchone()
 
+    @staticmethod
+    def activity_text(value: object) -> str:
+        if value is None:
+            return "empty"
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        if isinstance(value, (dict, list)):
+            return "details updated"
+        return str(value)[:200]
+
+    def add_activity(
+        self,
+        db: sqlite3.Connection,
+        user: sqlite3.Row,
+        action: str,
+        entity_type: str,
+        entity_id: str,
+        field: str,
+        before: object,
+        after: object,
+        summary: str,
+    ) -> None:
+        db.execute(
+            "INSERT INTO activity_log "
+            "(workspace_id, actor_user_id, actor_name, actor_email, action, entity_type, "
+            "entity_id, field, before_json, after_json, summary, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                user["workspace_id"],
+                user["id"],
+                user["display_name"],
+                user["email"],
+                action,
+                entity_type,
+                entity_id,
+                field,
+                json.dumps(before, ensure_ascii=False, sort_keys=True) if before is not None else None,
+                json.dumps(after, ensure_ascii=False, sort_keys=True) if after is not None else None,
+                summary,
+                int(time.time()),
+            ),
+        )
+
+    def record_state_changes(
+        self,
+        db: sqlite3.Connection,
+        user: sqlite3.Row,
+        previous: dict | None,
+        current: dict,
+    ) -> None:
+        if previous is None:
+            return
+
+        def keyed(rows: list, key: str = "id") -> dict[str, dict]:
+            return {
+                str(row[key]): row
+                for row in rows
+                if isinstance(row, dict) and row.get(key) is not None
+            }
+
+        def changed(before: object, after: object) -> bool:
+            return json.dumps(before, ensure_ascii=False, sort_keys=True) != json.dumps(
+                after, ensure_ascii=False, sort_keys=True
+            )
+
+        old_claims = keyed(previous.get("claims", []))
+        new_claims = keyed(current.get("claims", []))
+        for claim_id in sorted(old_claims.keys() | new_claims.keys()):
+            before = old_claims.get(claim_id)
+            after = new_claims.get(claim_id)
+            if before is None:
+                if after is None:
+                    continue
+                amount = after.get("amount")
+                self.add_activity(
+                    db, user, "claim.created", "claim", claim_id, "amount", None, amount,
+                    f"Claim #{claim_id} created with amount {self.activity_text(amount)}",
+                )
+                continue
+            if after is None:
+                amount = before.get("amount")
+                self.add_activity(
+                    db, user, "claim.deleted", "claim", claim_id, "amount", amount, None,
+                    f"Claim #{claim_id} deleted (amount {self.activity_text(amount)})",
+                )
+                continue
+            for field, label in CLAIM_AUDIT_FIELDS.items():
+                old_value, new_value = before.get(field), after.get(field)
+                if changed(old_value, new_value):
+                    self.add_activity(
+                        db, user, "claim.updated", "claim", claim_id, field, old_value, new_value,
+                        f"Claim #{claim_id}: {label} changed from "
+                        f"{self.activity_text(old_value)} to {self.activity_text(new_value)}",
+                    )
+            old_payment, new_payment = before.get("payment") or {}, after.get("payment") or {}
+            for field, label in (
+                ("status", "payment status"),
+                ("amount", "paid amount"),
+                ("date", "payment date"),
+                ("reference", "payment reference"),
+            ):
+                old_value, new_value = old_payment.get(field), new_payment.get(field)
+                if changed(old_value, new_value):
+                    self.add_activity(
+                        db, user, "payment.updated", "claim", claim_id, f"payment.{field}",
+                        old_value, new_value,
+                        f"Claim #{claim_id}: {label} changed from "
+                        f"{self.activity_text(old_value)} to {self.activity_text(new_value)}",
+                    )
+
+        old_employees = keyed(previous.get("employees", []))
+        new_employees = keyed(current.get("employees", []))
+        for employee_id in sorted(old_employees.keys() | new_employees.keys()):
+            before = old_employees.get(employee_id)
+            after = new_employees.get(employee_id)
+            if before is None:
+                if after is None:
+                    continue
+                self.add_activity(
+                    db, user, "employee.created", "employee", employee_id, "name", None, after.get("n"),
+                    f"Employee {employee_id} added",
+                )
+                continue
+            if after is None:
+                self.add_activity(
+                    db, user, "employee.deleted", "employee", employee_id, "name", before.get("n"), None,
+                    f"Employee {employee_id} removed",
+                )
+                continue
+            for field, label in EMPLOYEE_AUDIT_FIELDS.items():
+                old_value, new_value = before.get(field), after.get(field)
+                if changed(old_value, new_value):
+                    self.add_activity(
+                        db, user, "employee.updated", "employee", employee_id, field, old_value, new_value,
+                        f"Employee {employee_id}: {label} changed from "
+                        f"{self.activity_text(old_value)} to {self.activity_text(new_value)}",
+                    )
+
+        old_policy, new_policy = previous.get("p", {}), current.get("p", {})
+        for field in sorted(old_policy.keys() | new_policy.keys()):
+            old_value, new_value = old_policy.get(field), new_policy.get(field)
+            if changed(old_value, new_value):
+                self.add_activity(
+                    db, user, "policy.updated", "policy", field, field, old_value, new_value,
+                    f"Policy limit {field.replace('_', ' ')} changed from "
+                    f"{self.activity_text(old_value)} to {self.activity_text(new_value)}",
+                )
+        old_rules, new_rules = previous.get("rules", []), current.get("rules", [])
+        if changed(old_rules, new_rules):
+            self.add_activity(
+                db, user, "policy.rules_updated", "policy", "rules", "rules",
+                old_rules, new_rules, "Custom policy rules changed",
+            )
+
     def save_state(self, db: sqlite3.Connection, user: sqlite3.Row, payload: dict) -> None:
         state = payload.get("state")
         version = payload.get("version")
@@ -392,13 +713,34 @@ class ExpenseHandler(BaseHTTPRequestHandler):
             raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid claim data.")
         if not isinstance(state.get("rules"), list) or not isinstance(state.get("p"), dict):
             raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid policy data.")
+        employees = state.get("employees", [])
+        if not isinstance(employees, list) or len(employees) > 10_000:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid employee records.")
+        employee_ids: set[str] = set()
+        for employee in employees:
+            if not isinstance(employee, dict):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid employee record.")
+            if not isinstance(employee.get("id"), str) or not employee["id"].strip():
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Each employee needs an ID.")
+            employee_id = employee["id"].strip()
+            if employee_id in employee_ids:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Employee IDs must be unique.")
+            employee_ids.add(employee_id)
+            if not isinstance(employee.get("n"), str) or not employee["n"].strip():
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Each employee needs a name.")
+            if any(
+                not isinstance(employee.get(key, ""), str)
+                for key in ("email", "dept", "designation", "city", "m")
+            ):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid employee profile fields.")
         encoded = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > MAX_BODY:
             raise ApiError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Claim data is too large.")
         row = db.execute(
-            "SELECT version FROM workspace_state WHERE workspace_id = ?",
+            "SELECT state_json, version FROM workspace_state WHERE workspace_id = ?",
             (user["workspace_id"],),
         ).fetchone()
+        previous = json.loads(row["state_json"]) if row and row["state_json"] != "null" else None
         if row is None:
             if version != 0:
                 raise ApiError(HTTPStatus.CONFLICT, "Workspace data changed. Reload and retry.")
@@ -418,6 +760,117 @@ class ExpenseHandler(BaseHTTPRequestHandler):
             if result.rowcount != 1:
                 raise ApiError(HTTPStatus.CONFLICT, "Workspace data changed. Reload and retry.")
             next_version = version + 1
+        workspace_id = user["workspace_id"]
+        now = int(time.time())
+        db.execute("DELETE FROM employee_profiles WHERE workspace_id = ?", (workspace_id,))
+        db.executemany(
+            "INSERT INTO employee_profiles "
+            "(workspace_id, employee_id, name, email, department, designation, city, manager_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    workspace_id,
+                    employee["id"].strip(),
+                    employee["n"].strip(),
+                    employee.get("email", "").strip(),
+                    employee.get("dept", "").strip(),
+                    employee.get("designation", "").strip(),
+                    employee.get("city", "").strip(),
+                    employee.get("m", "").strip(),
+                )
+                for employee in employees
+            ],
+        )
+        db.execute("DELETE FROM expense_claims WHERE workspace_id = ?", (workspace_id,))
+        claim_ids: set[str] = set()
+        for claim in state["claims"]:
+            if not isinstance(claim, dict) or claim.get("id") is None:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Each claim needs an ID.")
+            claim_id = str(claim["id"])
+            if not claim_id or len(claim_id) > 128:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid claim ID.")
+            if claim_id in claim_ids:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Claim IDs must be unique.")
+            claim_ids.add(claim_id)
+            claim_json = json.dumps(claim, ensure_ascii=False, separators=(",", ":"))
+            receipt_details = json.dumps(
+                {key: value for key, value in claim.items() if key != "file"},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            try:
+                amount = float(claim.get("amount") or 0)
+            except (TypeError, ValueError) as exc:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid claim amount.") from exc
+            if not math.isfinite(amount) or amount < 0:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid claim amount.")
+            db.execute(
+                "INSERT INTO expense_claims "
+                "(workspace_id, claim_id, employee_id, expense_date, category, vendor, "
+                "bill_number, amount, claim_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    workspace_id,
+                    claim_id,
+                    str(claim.get("emp") or ""),
+                    str(claim.get("date") or ""),
+                    str(claim.get("cat") or ""),
+                    str(claim.get("vendor") or ""),
+                    str(claim.get("bill") or ""),
+                    amount,
+                    claim_json,
+                    now,
+                ),
+            )
+            db.execute(
+                "INSERT INTO expense_receipts "
+                "(workspace_id, claim_id, has_receipt, file_hash, receipt_details_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    workspace_id,
+                    claim_id,
+                    int(bool(claim.get("hasReceipt"))),
+                    str(claim.get("hash") or ""),
+                    receipt_details,
+                ),
+            )
+            payment = claim.get("payment")
+            if payment is not None:
+                if not isinstance(payment, dict) or payment.get("status") != "Paid":
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid claim payment record.")
+                raw_paid_amount = payment.get("amount")
+                if isinstance(raw_paid_amount, bool) or not isinstance(
+                    raw_paid_amount, (int, float, str)
+                ):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid payment amount.")
+                try:
+                    paid_amount = float(raw_paid_amount)
+                except (TypeError, ValueError) as exc:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid payment amount.") from exc
+                paid_date = str(payment.get("date") or "")
+                reference = str(payment.get("reference") or "").strip()
+                if not math.isfinite(paid_amount) or paid_amount < 0:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Invalid payment amount.")
+                if paid_amount > amount:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Payment cannot exceed the claim amount.")
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", paid_date):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Payment date must use YYYY-MM-DD.")
+                if len(reference) > 200:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Payment reference is too long.")
+                db.execute(
+                    "INSERT INTO claim_payments "
+                    "(workspace_id, claim_id, employee_id, amount, paid_date, reference, recorded_by) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        workspace_id,
+                        claim_id,
+                        str(claim.get("emp") or ""),
+                        paid_amount,
+                        paid_date,
+                        reference,
+                        user["email"],
+                    ),
+                )
+        self.record_state_changes(db, user, previous, state)
         self.send_json(HTTPStatus.OK, {"version": next_version})
 
     def create_invitation(self, db: sqlite3.Connection, user: sqlite3.Row) -> None:
@@ -461,7 +914,7 @@ class ExpenseHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(body)
 

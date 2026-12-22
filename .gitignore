@@ -2,3 +2,5 @@
 node_modules
 .vercel
 api/data/
+__pycache__/
+*.py[cod]

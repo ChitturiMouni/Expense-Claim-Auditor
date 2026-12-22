@@ -1,5 +1,5 @@
-const CACHE='meridian-expense-shell-v1';
-const FILES=['./','./index.html','./style.css','./app.js','./data.js','./engine.js','./receipt.js','./demo.js','./manifest.webmanifest','./icon.svg'];
+const CACHE='meridian-expense-shell-v2';
+const FILES=['./','./index.html','./style.css','./app.js','./i18n.js','./data.js','./engine.js','./receipt.js','./demo.js','./manifest.webmanifest','./icon.svg'];
 
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES)).then(()=>self.skipWaiting()));

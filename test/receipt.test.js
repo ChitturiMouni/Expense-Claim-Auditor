@@ -29,6 +29,32 @@ test('recognizes Telugu totals and meal category', () => {
   });
 });
 
+test('parses Romanized Hindi receipt labels and categories', () => {
+  assert.deepEqual(parseReceiptText('Sharma Hotel\nBill Sankhya: H-81\nKul Rashi: ₹ 2,450.00\nTareekh: 08/12/2026'), {
+    amount: '2450',
+    bill: 'H-81',
+    cat: 'Hotel',
+    vendor: 'Sharma Hotel',
+    date: '2026-12-08'
+  });
+});
+
+test('parses Romanized Telugu receipt labels and categories', () => {
+  assert.deepEqual(parseReceiptText('Sri Bhojanam\nBill Nambaru: T-11\nMottam: Rs 540.00\nTedi: 08/12/2026'), {
+    amount: '540',
+    bill: 'T-11',
+    cat: 'Meal',
+    vendor: 'Sri Bhojanam',
+    date: '2026-12-08'
+  });
+});
+
+test('flags common Romanized non-reimbursable items', () => {
+  const parsed = parseReceiptText('Cafe\nKul Rashi: Rs 1,000.00\nSharaab 200.00');
+  assert.equal(parsed.lines[0].nr, true);
+  assert.equal(parsed.excluded, '200');
+});
+
 test('extracts hotel GST, excluded items, breakfast and nights', () => {
   assert.deepEqual(parseReceiptText('SRI HOTEL\nHyderabad\nSubtotal: ₹ 5,000.00\nRoom charge 5,000.00\nBeer 400.00\nGSTIN: 36AAAAA0000A1Z5\n2 nights\nBreakfast included\nGrand Total: ₹ 5,400.00'), {
     amount: '5400',
@@ -66,6 +92,8 @@ test('reads labelled amount-in-words in English, Hindi, and Telugu', () => {
   assert.equal(parseReceiptText('Amount in words: One thousand two hundred and fifty rupees only').words, '1250');
   assert.equal(parseReceiptText('राशि शब्दों में: एक हजार दो सौ पचास रुपये').words, '1250');
   assert.equal(parseReceiptText('మొత్తం అక్షరాల్లో: ఒకటి వెయ్యి రెండు వందల యాభై రూపాయలు').words, '1250');
+  assert.equal(parseReceiptText('Rashi shabdon mein: ek hazaar do sau pachaas rupaye').words, '1250');
+  assert.equal(parseReceiptText('Mottam aksharallo: okati veyyi rendu vanda yaabhai rupaayalu').words, '1250');
   assert.equal(parseReceiptText('Rupees One Thousand Only').words, '1000');
 });
 
