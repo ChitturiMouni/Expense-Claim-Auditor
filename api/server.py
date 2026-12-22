@@ -16,6 +16,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import psycopg
+from psycopg.rows import dict_row
+
 
 ROOT = Path(__file__).resolve().parent.parent
 PUBLIC = ROOT / "public"
@@ -49,6 +52,7 @@ CLAIM_AUDIT_FIELDS = {
     "invname": "invoice employee name",
     "lines": "line items",
     "note": "employee note",
+    "infoRequest": "information requested",
     "act": "decision",
     "fh": "finance approval",
 }
@@ -60,14 +64,53 @@ EMPLOYEE_AUDIT_FIELDS = {
     "city": "city",
     "m": "manager",
 }
+DB_ERRORS = (sqlite3.Error, psycopg.Error)
+DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg.IntegrityError)
+
+
+class PostgresConnection:
+    def __init__(self, connection: psycopg.Connection):
+        self.connection = connection
+
+    def execute(self, statement: str, parameters: tuple = ()):
+        return self.connection.execute(statement.replace("?", "%s"), parameters)
+
+    def executemany(self, statement: str, parameters):
+        return self.connection.executemany(statement.replace("?", "%s"), parameters)
+
+    def executescript(self, script: str) -> None:
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def __getattr__(self, name: str):
+        return getattr(self.connection, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        if exc_type is None:
+            self.connection.commit()
+        else:
+            self.connection.rollback()
+        return False
 
 
 @contextmanager
 def connect():
-    DATABASE.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(DATABASE, timeout=10)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys = ON")
+    database_url = os.environ.get("DATABASE_URL")
+    if database_url:
+        db = PostgresConnection(
+            psycopg.connect(database_url, connect_timeout=10, row_factory=dict_row)
+        )
+    else:
+        if os.environ.get("VERCEL") == "1":
+            raise RuntimeError("Set DATABASE_URL to a persistent Neon database before using the Vercel deployment.")
+        DATABASE.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(DATABASE, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys = ON")
     try:
         yield db
         db.commit()
@@ -80,8 +123,7 @@ def connect():
 
 def initialize() -> None:
     with connect() as db:
-        db.executescript(
-            """
+        schema = """
             CREATE TABLE IF NOT EXISTS workspaces (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -185,7 +227,11 @@ def initialize() -> None:
             CREATE INDEX IF NOT EXISTS activity_by_workspace
                 ON activity_log(workspace_id, id DESC);
             """
-        )
+        if isinstance(db, PostgresConnection):
+            schema = schema.replace("BLOB", "BYTEA").replace(
+                "INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY"
+            )
+        db.executescript(schema)
 
 
 def password_digest(password: str, salt: bytes) -> bytes:
@@ -390,7 +436,7 @@ class ExpenseHandler(BaseHTTPRequestHandler):
                     rows = db.execute(
                         "SELECT u.id, u.display_name, u.email, u.created_at, m.role "
                         "FROM memberships m JOIN users u ON u.id = m.user_id "
-                        "WHERE m.workspace_id = ? ORDER BY u.display_name COLLATE NOCASE",
+                        "WHERE m.workspace_id = ? ORDER BY LOWER(u.display_name)",
                         (user["workspace_id"],),
                     ).fetchall()
                     members = [
@@ -408,7 +454,7 @@ class ExpenseHandler(BaseHTTPRequestHandler):
                 raise ApiError(HTTPStatus.NOT_FOUND, "API route not found.")
         except ApiError as exc:
             self.send_error_json(exc.status, exc.message)
-        except sqlite3.Error:
+        except DB_ERRORS:
             self.send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, "The database request failed.")
 
     def api_request(self, method: str) -> None:
@@ -442,9 +488,9 @@ class ExpenseHandler(BaseHTTPRequestHandler):
                 raise ApiError(HTTPStatus.NOT_FOUND, "API route not found.")
         except ApiError as exc:
             self.send_error_json(exc.status, exc.message)
-        except sqlite3.IntegrityError:
+        except DB_INTEGRITY_ERRORS:
             self.send_error_json(HTTPStatus.CONFLICT, "That email address is already registered.")
-        except sqlite3.Error:
+        except DB_ERRORS:
             self.send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, "The database request failed.")
 
     def session_token(self) -> str | None:

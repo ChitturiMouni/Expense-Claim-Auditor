@@ -8,6 +8,7 @@ from http.cookiejar import CookieJar
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 
+import app as vercel_app
 from api import server as app
 
 
@@ -220,6 +221,104 @@ class ApiTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as error:
             self.request(self.client(), "/api/members")
         self.assertEqual(error.exception.code, 401)
+
+    def test_claim_fields_and_information_request_round_trip(self):
+        client = self.client()
+        self.register(client, "admin@example.test", "Acme")
+        claim = {
+            "id": 1,
+            "emp": "E001",
+            "trip": "TR-101",
+            "cat": "Hotel",
+            "vendor": "Hotel Co",
+            "bill": "H-101",
+            "date": "2026-12-01",
+            "amount": 1250,
+            "amt": 1100,
+            "exgst": 1000,
+            "excluded": 150,
+            "hasReceipt": True,
+            "hash": "receipt-hash",
+            "nights": 1,
+            "city": "Hyderabad",
+            "attendees": "Aarav Mehta",
+            "purpose": "Client visit",
+            "breakfast": "No",
+            "words": "1250",
+            "unclear": "",
+            "cls": "",
+            "ref": "",
+            "gstin": "36AAAAA0000A1Z5",
+            "invname": "Aarav Mehta",
+            "lines": [{"d": "Room", "amt": "1250", "nr": False}],
+            "note": "Please review",
+            "act": "Info",
+            "fh": False,
+            "infoRequest": "Please attach the itemized bill.",
+        }
+        state = {"claims": [claim], "rules": [], "p": {}}
+        self.request(client, "/api/state", {"state": state, "version": 0}, "PUT")
+        saved = json.load(self.request(client, "/api/state"))["state"]
+        self.assertEqual(saved, state)
+
+        updated_state = json.loads(json.dumps(state))
+        updated_state["claims"][0]["infoRequest"] = "Please confirm the stay dates."
+        self.request(
+            client,
+            "/api/state",
+            {"state": updated_state, "version": 1},
+            "PUT",
+        )
+        activities = json.load(self.request(client, "/api/activity"))["activities"]
+        request_change = next(item for item in activities if item["field"] == "infoRequest")
+        self.assertEqual(
+            (request_change["before"], request_change["after"]),
+            ("Please attach the itemized bill.", "Please confirm the stay dates."),
+        )
+
+
+class VercelAppTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.previous_database = app.DATABASE
+        app.DATABASE = Path(self.temp.name) / "vercel.sqlite3"
+        vercel_app._initialized = False
+
+    async def asyncTearDown(self):
+        app.DATABASE = self.previous_database
+        vercel_app._initialized = False
+        self.temp.cleanup()
+
+    async def test_fastapi_entrypoint_serves_frontend_and_existing_api(self):
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def request(path):
+            scope = {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": path,
+                "raw_path": path.encode("ascii"),
+                "query_string": b"",
+                "headers": [(b"host", b"testserver")],
+                "client": ("testclient", 50000),
+                "server": ("testserver", 80),
+            }
+            from starlette.requests import Request
+
+            return await vercel_app.dispatch(Request(scope, receive))
+
+        frontend = await request("/")
+        self.assertEqual(frontend.status_code, 200)
+        self.assertIn(b"Expense claim auditor", frontend.body)
+
+        unauthorized = await request("/api/auth/me")
+        self.assertEqual(unauthorized.status_code, 401)
+        self.assertEqual(json.loads(unauthorized.body), {"error": "Sign in to continue."})
+
 
 if __name__ == "__main__":
     unittest.main()

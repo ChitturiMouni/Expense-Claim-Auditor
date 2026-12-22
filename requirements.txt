@@ -1,2 +1,2 @@
-# Python dependencies
-# The app uses the standard-library HTTP server only. No third-party packages are required.
+fastapi>=0.115,<1
+psycopg[binary]>=3.2,<4

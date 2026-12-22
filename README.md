@@ -36,6 +36,8 @@ This is a working local backend starter, not a production hosting setup. It uses
 
 The root `render.yaml` configures a Python web service with a persistent disk for the SQLite database. In Render, create a **Blueprint** from this GitHub repository and deploy the `render.yaml` configuration. The service uses Render's `PORT` environment variable, binds to `0.0.0.0`, stores the database at `/var/data/expense.sqlite3`, and enables secure session cookies. Persistent disks require a paid Render service plan. Configure regular backups for the disk/database before using the app with important data.
 
-Vercel's Python functions expect a serverless application entrypoint; this project's `api/server.py` is a standalone HTTP server instead. Do not point Vercel at `test/test_api.py`—that file only contains the test suite.
+### Deploying on Vercel
+
+The root `app.py` provides a FastAPI entrypoint for Vercel and serves the existing frontend and API. `vercel.json` includes the frontend files in the serverless function. Import this GitHub repository as a Vercel project, create a Neon project, and add its pooled connection string as the Vercel `DATABASE_URL` environment variable. Set `EXPENSE_SECURE_COOKIE=1` for Production and Preview before deploying. The database schema is initialized on the first request. Vercel deployments require Neon; the local SQLite database is not copied automatically, so existing accounts and claims need a separate migration before switching.
 
 Receipt files are not uploaded or stored. OCR may be imperfect; review every extracted field before submitting. PDF OCR reads up to the first three pages.
