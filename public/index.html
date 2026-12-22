@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <section id="authPanel" class="auth-panel" hidden aria-labelledby="authTitle"></section>
   <main id="appShell" class="app-shell">
     <header class="app-header">
       <div class="brand-lockup">
@@ -21,7 +22,7 @@
           <p class="subtitle">Consistent policy checks. Clear decisions.</p>
         </div>
       </div>
-      <div class="header-actions"><span class="privacy-badge">PRIVATE · NO API KEY</span><button id="installApp" class="install-app" type="button" hidden>Install app</button></div>
+      <div class="header-actions"><span id="accountLabel" class="account-label" hidden></span><button id="inviteButton" type="button" hidden>Invite member</button><button id="logoutButton" type="button" hidden>Sign out</button><span class="privacy-badge">PRIVATE · NO API KEY</span><button id="installApp" class="install-app" type="button" hidden>Install app</button></div>
     </header>
     <section class="privacy-note" aria-label="Receipt language and privacy">
       <span class="privacy-icon" aria-hidden="true">✓</span>
@@ -30,7 +31,7 @@
     <p id="status" class="app-status" role="status" aria-live="polite"><span class="status-dot" aria-hidden="true"></span><span id="msg">Ready for a new claim.</span></p>
     <nav id="nav" aria-label="Main navigation"></nav>
     <section id="view" class="workspace" aria-live="polite"></section>
-    <footer>Claims are saved in this browser only. Always verify OCR results before submitting.</footer>
+    <footer>Claims are saved to your authenticated workspace. Receipt files stay in your browser. Always verify OCR results before submitting.</footer>
   </main>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>

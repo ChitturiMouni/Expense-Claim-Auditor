@@ -1,1 +1,1 @@
-{"name":"expense-claim-auditor","private":true,"type":"module","scripts":{"test":"node --test"}}
+{"name":"expense-claim-auditor","private":true,"type":"module","scripts":{"start":"py api/server.py","test":"node --test","test:api":"py -m unittest test.test_api"}}
