@@ -1,2 +1,0 @@
-# Python dependencies
-# The app uses the standard-library HTTP server only. No third-party packages are required.
