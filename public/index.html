@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7f5">
+  <meta name="description" content="Review and audit employee expense claims against Meridian Services policy.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <title>Meridian | Expense Claim Auditor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="appShell" class="app-shell">
+    <header class="app-header">
+      <div class="brand-lockup">
+        <span class="brand-mark" aria-hidden="true">M</span>
+        <div>
+          <p class="eyebrow">MERIDIAN · EXPENSE OPERATIONS</p>
+          <h1>Expense claim auditor</h1>
+          <p class="subtitle">Consistent policy checks. Clear decisions.</p>
+        </div>
+      </div>
+      <div class="header-actions"><span class="privacy-badge">PRIVATE · NO API KEY</span><button id="installApp" class="install-app" type="button" hidden>Install app</button></div>
+    </header>
+    <section class="privacy-note" aria-label="Receipt language and privacy">
+      <span class="privacy-icon" aria-hidden="true">✓</span>
+      <p><strong>Local multilingual OCR</strong> · English, हिन्दी, తెలుగు. Receipt images stay in your browser; employee notes can be entered in any language. OCR code loads from a CDN; language files download when first used.</p>
+    </section>
+    <p id="status" class="app-status" role="status" aria-live="polite"><span class="status-dot" aria-hidden="true"></span><span id="msg">Ready for a new claim.</span></p>
+    <nav id="nav" aria-label="Main navigation"></nav>
+    <section id="view" class="workspace" aria-live="polite"></section>
+    <footer>Claims are saved in this browser only. Always verify OCR results before submitting.</footer>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

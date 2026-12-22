@@ -1,0 +1,130 @@
+const TOTAL_LABEL = String.raw`(?:\b(?:grand\s*total|bill\s*total|invoice\s*total|total(?:\s+(?:amount|due|payable|with\s+gst))?|amount\s+due|net\s+payable)\b|कुल\s*(?:राशि|देय)?|देय\s*राशि|మొత్తం\s*(?:చెల్లింపు|రూపాయలు)?|చెల్లించవలసిన\s*మొత్తం)`;
+const MONEY = String.raw`(?:₹\s*|INR\s*|Rs\.?\s*)?([\d][\d,]*(?:\.\d{1,2})?)`;
+const EXCLUDED_ITEM = /\b(beer|wine|whisky|whiskey|rum|vodka|liquor|alcohol|cigarettes?|tobacco|minibar|movie|in.?room entertainment|fines?|penalties?|personal (?:purchases?|items?|expenses?))\b|शराब|बीयर|तंबाकू|जुर्माना|निजी खरीद|व्यक्तिगत खरीद|मदिरा|మద్యం|బీర్|పొగాకు|వినోదం|జరిమానా|వ్యక్తిగత కొనుగోలు/iu;
+const NUMBER_WORDS = new Map(Object.entries({
+  zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,
+  eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,
+  twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90,
+  hundred:100,thousand:1000,lakh:100000,crore:10000000,
+  शून्य:0,एक:1,दो:2,तीन:3,चार:4,पाँच:5,छह:6,सात:7,आठ:8,नौ:9,दस:10,ग्यारह:11,बारह:12,तेरह:13,
+  बीस:20,इक्कीस:21,बाईस:22,तेईस:23,चौबीस:24,पच्चीस:25,छब्बीस:26,सत्ताईस:27,अट्ठाईस:28,उनतीस:29,
+  तीस:30,इकतीस:31,बत्तीस:32,तैंतीस:33,चौंतीस:34,पैंतीस:35,छत्तीस:36,सैंतीस:37,अड़तीस:38,उनतालीस:39,
+  चालीस:40,पैंतालीस:45,पचास:50,साठ:60,सत्तर:70,अस्सी:80,नब्बे:90,
+  शंभर:100,सौ:100,हजार:1000,लाख:100000,करोड़:10000000,
+  సున్నా:0,ఒకటి:1,రెండు:2,మూడు:3,నాలుగు:4,ఐదు:5,ఆరు:6,ఏడు:7,ఎనిమిది:8,తొమ్మిది:9,పది:10,
+  పదకొండు:11,పన్నెండు:12,ఇరవై:20,ముప్పై:30,నలభై:40,యాభై:50,అరవై:60,డెబ్బై:70,ఎనభై:80,తొంభై:90,
+  వంద:100,వందల:100,వెయ్యి:1000,వేయి:1000,లక్ష:100000,కోటి:10000000
+}));
+const NUMBER_FILLERS = new Set(['and','only','rupee','rupees','inr','rs','रुपये','रुपया','मात्र','केवल','रूपాయలు','రూపాయలు','మాత్రమే']);
+
+function labeledAmount(text, labels) {
+  const match = text.match(new RegExp(`(?:${labels})\\s*[:：;=-]?\\s*${MONEY}`, 'iu'));
+  if (!match) return '';
+  const amount = Number(match[1].replace(/,/g, ''));
+  return Number.isFinite(amount) && amount > 0 ? String(amount) : '';
+}
+
+function normalizeDigits(text) {
+  return text.replace(/[०-९]/g, digit => String(digit.charCodeAt(0) - 0x0966))
+    .replace(/[౦-౯]/g, digit => String(digit.charCodeAt(0) - 0x0c66));
+}
+
+function parseAmountWords(phrase) {
+  const tokens = phrase.toLowerCase().replace(/[^\p{L}\p{M}]+/gu, ' ').trim().split(/\s+/);
+  if (!tokens.length || tokens.some(token => token == 'paise' || token == 'पैसे' || token == 'పైసలు')) return '';
+  let total = 0, current = 0, recognized = false;
+  for (const token of tokens) {
+    if (NUMBER_FILLERS.has(token)) continue;
+    const value = NUMBER_WORDS.get(token);
+    if (value === undefined) return '';
+    recognized = true;
+    if (value == 100) current = (current || 1) * 100;
+    else if (value >= 1000) { total += (current || 1) * value; current = 0; }
+    else current += value;
+  }
+  const amount = total + current;
+  return recognized && amount > 0 ? String(amount) : '';
+}
+
+function parseDate(text) {
+  const iso = text.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/);
+  const parts = iso ? [iso[1], iso[2], iso[3]] : (() => {
+    const local = text.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})\b/);
+    return local ? [local[3], local[2], local[1]] : null;
+  })();
+  if (!parts) return '';
+  const [year, month, day] = parts.map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return '';
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function parseReceiptText(text) {
+  const source = normalizeDigits(String(text || '').replace(/\r/g, '\n'));
+  const result = {};
+  const amount = labeledAmount(source, TOTAL_LABEL);
+  if (amount) result.amount = amount;
+
+  const exgst = labeledAmount(source, String.raw`(?:subtotal|sub\s*total|taxable\s+value|amount\s+before\s+gst|total\s+(?:before|excluding|excl\.?)\s*gst|कर\s*योग्य\s*(?:राशि|मूल्य)|कर\s*पूर्व\s*राशि|పన్ను\s*ముందు\s*(?:మొత్తం|విలువ)|పన్ను\s*విలువ)`);
+  if (exgst) result.exgst = exgst;
+  const words = source.match(/(?:amount\s+in\s+words|in\s+words|राशि\s+शब्दों\s+में|अक्षरों\s+में|మొత్తం\s+అక్షరాల్లో)\s*[:：-]?\s*([^\n]+)/iu);
+  const wordsLine = words?.[1] || source.split('\n').find(line =>
+    /(?:rupees?|रुपये|रुपया|రూపాయలు|మాత్రమే)/iu.test(line) && !/\d/.test(line)
+  );
+  if (wordsLine) {
+    const amountInWords = parseAmountWords(wordsLine);
+    if (amountInWords) result.words = amountInWords;
+  }
+
+  const bill = source.match(/(?:invoice|bill|receipt|inv|बिल|रसीद|ఇన్వాయిస్|బిల్లు)\s*(?:no\.?|number|#|संख्या|నంబరు|నం)?\s*[:#：-]?\s*([A-Z0-9][A-Z0-9/-]{2,})/iu);
+  if (bill) result.bill = bill[1];
+
+  const categoryText = source.toLowerCase();
+  if (/\b(client meal|business meal)\b|ग्राहक भोजन|క్లయింట్ భోజనం/u.test(categoryText)) result.cat = 'Client meal';
+  else if (/\b(hotel|lodging)\b|होटल|వసతి|హోటల్/u.test(categoryText)) result.cat = 'Hotel';
+  else if (/\b(restaurant|cafe|food|meal)\b|भोजन|खाना|रेस्तरां|ఆహారం|భోజనం|రెస్టారెంట్/u.test(categoryText)) result.cat = 'Meal';
+  else if (/\b(taxi|cab|ride|local travel)\b|टैक्सी|यात्रा|టాక్సీ|ప్రయాణం/u.test(categoryText)) result.cat = 'Local travel';
+  else if (/\b(flight|airline)\b|विमान|उड़ान|విమాన/u.test(categoryText)) result.cat = 'Flight';
+  else if (/\b(train|railway)\b|रेल|రైలు/u.test(categoryText)) result.cat = 'Train';
+
+  const firstLine = source.split('\n').map(line => line.trim()).find(line =>
+    line.length >= 2 && /[\p{L}]/u.test(line) &&
+    !/^(?:invoice|bill|receipt|tax invoice|subtotal|sub\s*total|gstin|date|total|tax|cgst|sgst|igst|payment|amount|rupees?|inr|rs\.?)\b|^(?:कुल|देय|राशि\s*शब्दों|दिनांक|तारीख|बिल|रसीद|बिल संख्या|कर|जीएसटी|మొత్తం|తేదీ|పన్ను|జీఎస్టీ)/iu.test(line)
+  );
+  if (firstLine) result.vendor = firstLine.slice(0, 100);
+
+  const gstin = source.match(/\b(\d{2}[A-Z0-9]{13})\b/i);
+  if (gstin) result.gstin = gstin[1].toUpperCase();
+
+  const invoiceName = source.match(/(?:bill\s*to|invoice\s*to|customer\s*name|employee\s*name|कर्मचारी\s*का\s*नाम|कर्मचारी\s*नाम|ఉద్యోగి\s*పేరు)\s*[:：-]\s*([^\n]+)/iu);
+  if (invoiceName) result.invname = invoiceName[1].trim().slice(0, 100);
+
+  const nights = source.match(/(\d{1,2})\s*(?:nights?|రాత్రులు|रातें?)/iu);
+  if (nights) result.nights = nights[1];
+
+  if (/breakfast\s+included|नाश्ता\s+शामिल|అల్పాహారం\s+ఉంది/iu.test(source)) result.breakfast = 'Yes';
+
+  const travelClass = source.match(/(?:class|travel class|वर्ग|తరగతి)\s*[:：-]\s*(economy|business|first|2nd\s*ac|1st\s*ac|इकोनॉमी|बिज़नेस|आर्थिक|ఎకానమీ|బిజినెస్|సెకండ్\s*ఏసీ)/iu);
+  if (travelClass) result.cls = travelClass[1];
+  const approval = source.match(/(?:approval|approved\s*by|अनुमोदन|ఆమోదం)\s*(?:ref(?:erence)?|no\.?|number|संख्या|నం)?\s*[:#：-]\s*([A-Z0-9/-]{3,})/iu);
+  if (approval) result.ref = approval[1];
+
+  const lines = source.split('\n').map(line => {
+    const match = line.trim().match(/^(.{2,80}?)\s+(?:₹\s*|INR\s*|Rs\.?\s*)?([\d][\d,]*(?:\.\d{1,2})?)\s*$/iu);
+    if (!match || /subtotal|sub\s*total|tax|gst|total|balance|change|discount|కుల\s*మొత్తం|మొత్తం|कुल|कर/iu.test(match[1])) return null;
+    const amount = Number(match[2].replace(/,/g, ''));
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+    return {d: match[1].trim(), amt: amount, nr: EXCLUDED_ITEM.test(match[1])};
+  }).filter(Boolean);
+  if (lines.length) {
+    result.lines = lines;
+    const excluded = lines.filter(line => line.nr).reduce((sum, line) => sum + line.amt, 0);
+    if (excluded) result.excluded = String(Math.round(excluded * 100) / 100);
+  }
+
+  const date = parseDate(source);
+  if (date) result.date = date;
+  const city = 'Mumbai,Delhi NCR,Bengaluru,Hyderabad,Chennai,Kolkata,Pune,Ahmedabad,Jaipur,Visakhapatnam,Kochi,Lucknow,Chandigarh'.split(',').find(name => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(source));
+  if (city) result.city = city;
+  return result;
+}
