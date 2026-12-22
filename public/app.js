@@ -29,7 +29,6 @@ function setAccount(user){
  currentUser=user;$('appShell').hidden=false;$('authPanel').hidden=true;
  $('accountLabel').textContent=`${user.name} · ${user.workspace.name}`;$('accountLabel').hidden=false;
  $('logoutButton').hidden=false;$('inviteButton').hidden=user.role!='admin';
- $('appQrButton').hidden=false;
  $('updateButton').hidden=false;
 }
 function reviewCard({c,f,pay,out,status,head,lineResults}){

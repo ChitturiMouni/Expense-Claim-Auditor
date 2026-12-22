@@ -237,7 +237,6 @@ class ApiTest(unittest.TestCase):
 
     def test_app_qr_is_svg_and_only_encodes_this_app_host(self):
         client = self.client()
-        self.register(client, "admin@example.test", "Acme")
         target = self.base + "/"
         response = self.request(
             client,
