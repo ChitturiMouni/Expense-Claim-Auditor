@@ -111,11 +111,24 @@ function save(){if(!canSave||!backendReady)return;saveQueue=saveQueue.then(async
 async function loadWorkspace(){const saved=await api('/api/state');S=saved.state||structuredClone(DEFAULTS);if(!Array.isArray(S.employees))S.employees=EMP.map(e=>({...e}));employeeList=S.employees;backendVersion=saved.version;backendReady=true;if(!saved.state||!Array.isArray(saved.state.employees))save()}
 function withTimeout(promise,milliseconds){return new Promise((resolve,reject)=>{let timedOut=false;const timer=setTimeout(()=>{timedOut=true;reject(Error('OCR setup timed out. Check your internet connection and retry.'))},milliseconds);promise.then(worker=>{clearTimeout(timer);if(timedOut)worker.terminate();else resolve(worker)},error=>{clearTimeout(timer);if(!timedOut)reject(error)})})}
 function getOcrWorker(){if(!workerPromise){const logger=m=>{if(m.status=='loading language traineddata')say(`Downloading OCR language files: ${Math.round((m.progress||0)*100)}%`);else if(m.status=='recognizing text')say(`Reading receipt: ${Math.round((m.progress||0)*100)}%`)};workerPromise=withTimeout(window.Tesseract.createWorker(['eng','hin','tel'],1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',langPath:'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1',gzip:false,logger,errorHandler:error=>say(`OCR setup failed: ${error.message||error}`)}),180000).catch(error=>{workerPromise=null;throw error})}return workerPromise}
-async function recognizeReceipt(file,worker){if(file.type!='application/pdf')return(await worker.recognize(file)).data.text;
+function enhanceOcrCanvas(source,width,height){
+ const longest=Math.max(width,height),scale=Math.min(3,Math.max(1,1800/longest),2600/longest);
+ const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(width*scale));canvas.height=Math.max(1,Math.round(height*scale));
+ const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw Error('Could not prepare the receipt image for OCR.');
+ context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(source,0,0,canvas.width,canvas.height);
+ const pixels=context.getImageData(0,0,canvas.width,canvas.height),data=pixels.data;
+ for(let i=0;i<data.length;i+=4){const gray=.2126*data[i]+.7152*data[i+1]+.0722*data[i+2],contrast=Math.max(0,Math.min(255,(gray-128)*1.25+128));data[i]=data[i+1]=data[i+2]=contrast;data[i+3]=255}
+ context.putImageData(pixels,0,0);return canvas
+}
+async function recognizeReceipt(file,worker){if(file.type!='application/pdf'){
+if(typeof createImageBitmap!='function'){say('Image enhancement is unavailable; reading the original receipt…');return(await worker.recognize(file)).data.text}
+let bitmap;try{bitmap=await createImageBitmap(file)}catch{say('Could not enhance this image; trying the original receipt…');return(await worker.recognize(file)).data.text}
+try{let enhanced;try{enhanced=enhanceOcrCanvas(bitmap,bitmap.width,bitmap.height)}catch{say('Could not enhance this image; trying the original receipt…');return(await worker.recognize(file)).data.text}
+return(await worker.recognize(enhanced)).data.text}finally{bitmap.close()}}
 if(!window.pdfjsLib)throw Error('PDF reader could not load');
 pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise,text=[];
-for(let n=1;n<=Math.min(pdf.numPages,3);n++){say(`Reading receipt page ${n} of ${Math.min(pdf.numPages,3)}…`);const page=await pdf.getPage(n),viewport=page.getViewport({scale:1.75}),canvas=document.createElement('canvas');canvas.width=viewport.width;canvas.height=viewport.height;await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;text.push((await worker.recognize(canvas)).data.text)}
+for(let n=1;n<=Math.min(pdf.numPages,3);n++){say(`Reading receipt page ${n} of ${Math.min(pdf.numPages,3)}…`);const page=await pdf.getPage(n),viewport=page.getViewport({scale:1.75}),canvas=document.createElement('canvas');canvas.width=viewport.width;canvas.height=viewport.height;await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;text.push((await worker.recognize(enhanceOcrCanvas(canvas,canvas.width,canvas.height))).data.text)}
 return text.join('\n')}
 async function read(file){if(file.size>10e6){say('Choose a file under 10 MB.');return}
 processingReceipt=true;
