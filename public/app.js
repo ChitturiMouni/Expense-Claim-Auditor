@@ -2,7 +2,7 @@ import {COMPANY,EMP,TRIPS,CATS,DEFAULTS,T1,T2,REF} from './data.js';
 import {audit,rs,name} from './engine.js';
 import {normalizeReceiptText,parseReceiptText} from './receipt.js';
 import {DEMO_CLAIMS} from './demo.js';
-import {getLanguage,localizeDOM,setLanguage,translate} from './i18n.js';
+import {getLanguage,localizeDOM,translate} from './i18n.js';
 let queue=[],S=structuredClone(DEFAULTS),employeeList=EMP.map(e=>({...e})),backendVersion=0,backendReady=false,currentUser=null,saveQueue=Promise.resolve();
 const $=i=>document.getElementById(i),esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 let lastStatus='';
@@ -29,7 +29,6 @@ function setAccount(user){
  currentUser=user;$('appShell').hidden=false;$('authPanel').hidden=true;
  $('accountLabel').textContent=`${user.name} · ${user.workspace.name}`;$('accountLabel').hidden=false;
  $('logoutButton').hidden=false;$('inviteButton').hidden=user.role!='admin';
- $('updateButton').hidden=false;
 }
 function reviewCard({c,f,pay,out,status,head,lineResults}){
  const lines=lineResults.map(line=>`<li><strong class="${line.out}">${LABEL[line.out]}</strong> · ${esc(line.d)} ${rs(line.amt)} — ${esc(line.reason)}</li>`).join('');
@@ -142,7 +141,7 @@ else say('No readable text found. Enter the receipt details manually; the file i
 catch(error){render();const detail=error instanceof Error?error.message:'OCR service unavailable';say(`Local OCR could not finish (${detail}). Enter the details manually; no receipt data was uploaded.`)}
 finally{processingReceipt=false}}
 document.addEventListener('input',e=>{const d=e.target.dataset;if(d.k)draft[d.k]=e.target.value;if(d.l)draft.lines[d.i][d.l]=d.l=='nr'?e.target.checked:e.target.value});
-document.addEventListener('change',e=>{const t=e.target;if(t.id=='languageSelect'){setLanguage(t.value);if(!$('appShell').hidden)render();else localizeDOM(document.body);say(lastStatus);return}if(t.id=='file'&&t.files[0]){if(processingReceipt)return say('Wait for receipt processing to finish first.');queue=[...t.files];read(queue.shift())}if(t.dataset.p&&t.value!==''&&+t.value>=0){S.p[t.dataset.p]=+t.value;save();say('Policy updated and claims re-audited.')}if(t.id=='month'){month=t.value;render()}});
+document.addEventListener('change',e=>{const t=e.target;if(t.id=='file'&&t.files[0]){if(processingReceipt)return say('Wait for receipt processing to finish first.');queue=[...t.files];read(queue.shift())}if(t.dataset.p&&t.value!==''&&+t.value>=0){S.p[t.dataset.p]=+t.value;save();say('Policy updated and claims re-audited.')}if(t.id=='month'){month=t.value;render()}});
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
 if(d.auth){renderAuth(d.auth);return}
 if(b.id=='inviteButton'){try{const result=await api('/api/invitations',{method:'POST',body:'{}'});window.prompt(`Share this one-use invitation to ${result.workspace}. It expires in ${result.expiresInHours} hours.`,result.code)}catch(error){say(error.message)}return}
@@ -166,38 +165,6 @@ if(b.id=='appQrButton'){
   $('appQrWarning').hidden=location.protocol=='https:'&&location.hostname!='localhost'&&location.hostname!='127.0.0.1';
   $('appQrDialog').showModal();
  }catch(error){say(error.message)}
- return
-}
-if(b.dataset.reloadUpdate=='true'){
- if(navigator.serviceWorker?.controller)navigator.serviceWorker.controller.postMessage({type:'SKIP_WAITING'});
- setTimeout(()=>window.location.reload(),150);
- return
-}
-if(b.id=='updateButton'){
- b.disabled=true;
- b.textContent='Checking…';
- delete b.dataset.reloadUpdate;
- try{
-  const status=await api('/api/update/status');
-  const registration='serviceWorker'in navigator?await navigator.serviceWorker.getRegistration():null;
-  await registration?.update();
-  if(status.updateAvailable){
-   b.textContent='Reload app';
-   b.dataset.reloadUpdate='true';
-   say(`A newer GitHub commit is available (${status.latestCommit.slice(0,7)}). Redeploy or pull it, then reload the app.`);
-  }else if(status.commitKnown){
-   b.textContent='Check updates';
-   say('The deployed app matches the latest GitHub commit.');
-  }else{
-   b.textContent='Check updates';
-   say(`Latest GitHub commit: ${status.latestCommit.slice(0,7)}. This deployment does not expose its commit ID.`);
-  }
- }catch(error){
-  b.textContent='Check updates';
-  say(error.message);
- }finally{
-  b.disabled=false;
- }
  return
 }
 if('employeeAdd'in d){
@@ -235,7 +202,7 @@ if('csv'in d){const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return'"
 const data='\ufeff'+[['Claim','Employee','Date','Trip','Category','Vendor','Bill','Claimed','Eligible','Approved','Payment status','Paid amount','Payment date','Payment reference','Audit','Status','Reasons','Decisions'],...audit(S,employeeList).filter(r=>r.c.date?.startsWith(month)).map(({c,f,pay,out,status})=>[c.id,name(c.emp,employeeList),c.date,c.trip,c.cat,c.vendor,c.bill,c.amount,pay,status=='Approved'?pay:0,c.payment?.status||'Unpaid',c.payment?.amount||0,c.payment?.date||'',c.payment?.reference||'',LABEL[out],status,f.map(x=>x[0]+': '+x[2]).join('; '),c.log])].map(r=>r.map(q).join(',')).join('\n');
 try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'text/csv'}));a.download=`expenses-${month}.csv`;a.click()}catch{say('The download was not saved.')}}});
 document.addEventListener('submit',async e=>{const form=e.target;if(form.id!='authForm')return;e.preventDefault();const values=Object.fromEntries(new FormData(form));const mode=form.dataset.mode;try{const endpoint=mode=='register'?'/api/auth/register':'/api/auth/login',result=await api(endpoint,{method:'POST',body:JSON.stringify(values)});setAccount(result.user);await loadWorkspace();render();say(`Connected to ${currentUser.workspace.name}. Claims are saved securely on this server.`)}catch(error){renderAuth(mode,error.message)}});
-$('languageSelect').value=getLanguage();localizeDOM(document.body);
+localizeDOM(document.body);
 async function start(){try{const session=await api('/api/auth/me');setAccount(session.user);await loadWorkspace();render()}catch(error){if(error.message.includes('Sign in'))renderAuth();else renderAuth('login',`Backend connection failed: ${error.message}`)}}
 start();
 let installPrompt=null;

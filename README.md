@@ -21,7 +21,7 @@ The app reads receipt images locally in the browser, then audits claims against 
 - Accounts use server-side sessions and PBKDF2 password hashes. Workspace claim data is stored in SQLite and isolated by workspace. Existing localStorage claims are not automatically migrated.
 - Employee profiles are stored in `employee_profiles`; claim and extracted receipt fields are stored in `expense_claims` and `expense_receipts`; reimbursement records are stored in `claim_payments`. Receipt images/PDF bytes are not uploaded or stored.
 - The **Members** page lists signed-up accounts in the current workspace, including their email, access role, and account creation date. Employee profiles remain separately available in the Data page.
-- The app language menu switches interface labels between English, Hindi written in Latin letters, and Telugu written in Latin letters. Receipt OCR continues to accept English, native Hindi/Telugu, and common Romanized Hindi/Telugu.
+- The app interface is in English. Receipt OCR accepts English, Hindi, Telugu, and common Romanized Hindi/Telugu labels.
 - Use **Get app QR** at the top of the page, including on the sign-in screen, to display a QR code for the current app address. Scan it with a phone camera, open the link, then use the mobile browser's **Install app** or **Add to Home Screen** option. The QR uses the current host; deploy to a public HTTPS domain before sharing it. A QR code does not install an APK automatically.
 - The **Activity log** records claim amount/decision/payment changes and employee/policy edits with the signed-in actor, timestamp, and before/after values. Entries are written to the workspace-scoped `activity_log` SQLite table in the same transaction as the state update.
 - It is a responsive, installable PWA with vertical navigation on desktop and phones: use the browser's **Install app** option on Android, or **Add to Home Screen** in iPhone Safari. The app shell can be cached for return visits; OCR language files need an initial internet connection.
@@ -32,14 +32,6 @@ The app reads receipt images locally in the browser, then audits claims against 
 
 ## Deployment notes
 This is a working local backend starter, not a production hosting setup. It uses SQLite and has no email verification, password recovery, or role-specific claim access; invited workspace members currently have the same claim/policy access. The local URL is not reachable from other phones or the public internet. To use it from any mobile network, deploy behind HTTPS with persistent SQLite storage, set `EXPENSE_SECURE_COOKIE=1`, configure database backups, and add role-based access and account recovery. Do not expose the development server directly to the public internet.
-
-### GitHub updates
-
-The app header includes **Check updates**. It compares the commit reported by Render (`RENDER_GIT_COMMIT`), Vercel (`VERCEL_GIT_COMMIT_SHA`), or `EXPENSE_GIT_COMMIT` with the latest commit on the `main` branch of this GitHub repository.
-
-- Enable automatic Git deployments on Render or Vercel so pushing `main` updates the hosted app.
-- Set `EXPENSE_GIT_COMMIT` explicitly for hosting platforms that do not expose a standard Git commit environment variable.
-- The update check reports when the deployed host is behind GitHub. It does not pull or execute remote code inside a running server; deploy or pull the commit through the hosting platform first.
 
 ### Deploying on Render
 

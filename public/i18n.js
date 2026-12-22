@@ -432,7 +432,7 @@ const translations = {
   }
 };
 
-let language = localStorage.getItem('expenseAuditorLanguage') || 'en';
+let language = 'en';
 const originalText = new WeakMap();
 const originalAttributes = new WeakMap();
 

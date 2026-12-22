@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const saved = new Map();
+saved.set('expenseAuditorLanguage','te');
 globalThis.localStorage = {
   getItem(key) { return saved.get(key) ?? null; },
   setItem(key, value) { saved.set(key, value); }

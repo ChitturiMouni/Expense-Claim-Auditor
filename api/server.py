@@ -16,8 +16,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
-from urllib.request import Request, urlopen
-from urllib.error import HTTPError, URLError
 
 import psycopg
 import qrcode
@@ -71,9 +69,6 @@ EMPLOYEE_AUDIT_FIELDS = {
 }
 DB_ERRORS = (sqlite3.Error, psycopg.Error)
 DB_INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg.IntegrityError)
-GITHUB_REPOSITORY = "ChitturiMouni/Expense-Claim-Auditor"
-GITHUB_UPDATE_CACHE_SECONDS = 300
-github_update_cache: dict[str, object] = {"expires": 0}
 
 
 class PostgresConnection:
@@ -246,77 +241,6 @@ def password_digest(password: str, salt: bytes) -> bytes:
     return hashlib.pbkdf2_hmac(
         "sha256", password.encode("utf-8"), salt, PASSWORD_ITERATIONS
     )
-
-
-def deployed_commit() -> str | None:
-    for name in ("EXPENSE_GIT_COMMIT", "RENDER_GIT_COMMIT", "VERCEL_GIT_COMMIT_SHA"):
-        value = os.environ.get(name, "").strip()
-        if re.fullmatch(r"[0-9a-fA-F]{7,64}", value):
-            return value.lower()
-
-    git_head = ROOT / ".git" / "HEAD"
-    try:
-        head = git_head.read_text(encoding="ascii").strip()
-    except (OSError, UnicodeDecodeError):
-        return None
-    if re.fullmatch(r"[0-9a-fA-F]{40}", head):
-        return head.lower()
-    if head.startswith("ref: "):
-        try:
-            ref = (ROOT / ".git" / head.removeprefix("ref: ").strip()).read_text(
-                encoding="ascii"
-            ).strip()
-        except (OSError, UnicodeDecodeError):
-            return None
-        return ref.lower() if re.fullmatch(r"[0-9a-fA-F]{40}", ref) else None
-    return None
-
-
-def github_update_status() -> dict:
-    now = int(time.time())
-    cached = github_update_cache.get("value")
-    if isinstance(cached, dict) and int(github_update_cache.get("expires", 0)) > now:
-        return cached
-
-    api_url = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/commits/main"
-    request = Request(
-        api_url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "Expense-Claim-Auditor",
-        },
-    )
-    try:
-        with urlopen(request, timeout=8) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise ApiError(
-            HTTPStatus.BAD_GATEWAY,
-            f"Could not check GitHub updates: {exc}",
-        ) from exc
-
-    sha = str(payload.get("sha", "")).lower()
-    commit = payload.get("commit")
-    committer = commit.get("committer") if isinstance(commit, dict) else None
-    current = deployed_commit()
-    commits_match = bool(
-        sha
-        and current
-        and (sha == current or sha.startswith(current) or current.startswith(sha))
-    )
-    status = {
-        "repository": GITHUB_REPOSITORY,
-        "repositoryUrl": f"https://github.com/{GITHUB_REPOSITORY}",
-        "latestCommit": sha,
-        "latestCommitUrl": str(payload.get("html_url", f"https://github.com/{GITHUB_REPOSITORY}/commits/main")),
-        "publishedAt": committer.get("date") if isinstance(committer, dict) else None,
-        "deployedCommit": current,
-        "updateAvailable": bool(sha and current and not commits_match),
-        "commitKnown": bool(current),
-    }
-    github_update_cache["value"] = status
-    github_update_cache["expires"] = now + GITHUB_UPDATE_CACHE_SECONDS
-    return status
 
 
 def app_qr_svg(target: str) -> bytes:
@@ -502,12 +426,6 @@ class ExpenseHandler(BaseHTTPRequestHandler):
                         self.send_error_json(HTTPStatus.UNAUTHORIZED, "Sign in to continue.")
                     else:
                         self.send_json(HTTPStatus.OK, {"user": self.public_user(user)})
-                    return
-                if path == "/api/update/status":
-                    user = self.current_user(db)
-                    if user is None:
-                        raise ApiError(HTTPStatus.UNAUTHORIZED, "Sign in to continue.")
-                    self.send_json(HTTPStatus.OK, github_update_status())
                     return
                 if path == "/api/state":
                     user = self.current_user(db)
