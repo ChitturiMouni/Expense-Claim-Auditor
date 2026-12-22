@@ -13,12 +13,15 @@ from contextlib import contextmanager
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
 import psycopg
+import qrcode
+from qrcode.image.svg import SvgPathImage
 from psycopg.rows import dict_row
 
 
@@ -316,6 +319,21 @@ def github_update_status() -> dict:
     return status
 
 
+def app_qr_svg(target: str) -> bytes:
+    qr = qrcode.QRCode(
+        version=None,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=8,
+        border=4,
+    )
+    qr.add_data(target)
+    qr.make(fit=True)
+    image = qr.make_image(image_factory=SvgPathImage)
+    output = BytesIO()
+    image.save(output)
+    return output.getvalue()
+
+
 def token_digest(token: str) -> bytes:
     return hashlib.sha256(token.encode("ascii")).digest()
 
@@ -455,6 +473,38 @@ class ExpenseHandler(BaseHTTPRequestHandler):
                     if user is None:
                         raise ApiError(HTTPStatus.UNAUTHORIZED, "Sign in to continue.")
                     self.send_json(HTTPStatus.OK, github_update_status())
+                    return
+                if path == "/api/app-qr":
+                    user = self.current_user(db)
+                    if user is None:
+                        raise ApiError(HTTPStatus.UNAUTHORIZED, "Sign in to continue.")
+                    target_values = parse_qs(urlsplit(self.path).query).get("url", [])
+                    if len(target_values) != 1 or len(target_values[0]) > 2048:
+                        raise ApiError(HTTPStatus.BAD_REQUEST, "Provide one valid app URL.")
+                    target = target_values[0]
+                    try:
+                        parsed_target = urlsplit(target)
+                    except ValueError as exc:
+                        raise ApiError(HTTPStatus.BAD_REQUEST, "Provide one valid app URL.") from exc
+                    request_host = self.headers.get("Host", "").strip().lower()
+                    if (
+                        parsed_target.scheme not in ("http", "https")
+                        or parsed_target.netloc.lower() != request_host
+                        or parsed_target.username is not None
+                        or parsed_target.password is not None
+                        or parsed_target.path not in ("", "/")
+                        or parsed_target.query
+                        or parsed_target.fragment
+                    ):
+                        raise ApiError(HTTPStatus.BAD_REQUEST, "The QR URL must be this app's root address.")
+                    body = app_qr_svg(target)
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.end_headers()
+                    self.wfile.write(body)
                     return
                 if path == "/api/state":
                     user = self.current_user(db)

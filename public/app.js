@@ -29,6 +29,7 @@ function setAccount(user){
  currentUser=user;$('appShell').hidden=false;$('authPanel').hidden=true;
  $('accountLabel').textContent=`${user.name} · ${user.workspace.name}`;$('accountLabel').hidden=false;
  $('logoutButton').hidden=false;$('inviteButton').hidden=user.role!='admin';
+ $('appQrButton').hidden=false;
  $('updateButton').hidden=false;
 }
 function reviewCard({c,f,pay,out,status,head,lineResults}){
@@ -147,6 +148,27 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
 if(d.auth){renderAuth(d.auth);return}
 if(b.id=='inviteButton'){try{const result=await api('/api/invitations',{method:'POST',body:'{}'});window.prompt(`Share this one-use invitation to ${result.workspace}. It expires in ${result.expiresInHours} hours.`,result.code)}catch(error){say(error.message)}return}
 if(b.id=='logoutButton'){try{await api('/api/auth/logout',{method:'POST',body:'{}'});backendReady=false;currentUser=null;renderAuth()}catch(error){say(error.message)}return}
+if(b.id=='appQrButton'){
+ const target=new URL('./',location.href).href;
+ try{
+  const response=await fetch(`/api/app-qr?url=${encodeURIComponent(target)}`,{credentials:'same-origin',cache:'no-store'});
+  if(!response.ok){
+   let result={};
+   try{result=await response.json()}catch{}
+   throw Error(result.error||`Could not create QR code (${response.status}).`);
+  }
+  const image=$('appQrImage');
+  if(image.dataset.objectUrl)URL.revokeObjectURL(image.dataset.objectUrl);
+  image.dataset.objectUrl=URL.createObjectURL(await response.blob());
+  image.src=image.dataset.objectUrl;
+  $('appQrLink').href=target;
+  $('appQrLink').textContent=target;
+  $('appQrLink').setAttribute('aria-label',translate('Open app link'));
+  $('appQrWarning').hidden=location.protocol=='https:'&&location.hostname!='localhost'&&location.hostname!='127.0.0.1';
+  $('appQrDialog').showModal();
+ }catch(error){say(error.message)}
+ return
+}
 if(b.dataset.reloadUpdate=='true'){
  if(navigator.serviceWorker?.controller)navigator.serviceWorker.controller.postMessage({type:'SKIP_WAITING'});
  setTimeout(()=>window.location.reload(),150);
@@ -219,6 +241,12 @@ async function start(){try{const session=await api('/api/auth/me');setAccount(se
 start();
 let installPrompt=null;
 const installApp=$('installApp');
+const appQrDialog=$('appQrDialog');
+appQrDialog.addEventListener('close',()=>{
+ const image=$('appQrImage');
+ if(image.dataset.objectUrl){URL.revokeObjectURL(image.dataset.objectUrl);delete image.dataset.objectUrl}
+ image.removeAttribute('src');
+});
 window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;installApp.hidden=false});
 window.addEventListener('appinstalled',()=>{installPrompt=null;installApp.hidden=true;say('Expense Auditor installed. You can open it from your apps.')});
 installApp.addEventListener('click',async()=>{if(!installPrompt)return;try{await installPrompt.prompt();const result=await installPrompt.userChoice;say(result.outcome=='accepted'?'Expense Auditor installed.':'Installation cancelled.')}catch(error){say(`Could not install the app: ${error.message||error}`)}finally{installPrompt=null;installApp.hidden=true}});

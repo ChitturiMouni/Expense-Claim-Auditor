@@ -30,7 +30,7 @@
           <p class="subtitle">Consistent policy checks. Clear decisions.</p>
         </div>
       </div>
-      <div class="header-actions"><span id="accountLabel" class="account-label" hidden></span><button id="updateButton" type="button" hidden>Check updates</button><button id="inviteButton" type="button" hidden>Invite member</button><button id="logoutButton" type="button" hidden>Sign out</button><span class="privacy-badge">PRIVATE · NO API KEY</span><button id="installApp" class="install-app" type="button" hidden>Install app</button></div>
+      <div class="header-actions"><span id="accountLabel" class="account-label" hidden></span><button id="appQrButton" type="button" hidden>Get app QR</button><button id="updateButton" type="button" hidden>Check updates</button><button id="inviteButton" type="button" hidden>Invite member</button><button id="logoutButton" type="button" hidden>Sign out</button><span class="privacy-badge">PRIVATE · NO API KEY</span><button id="installApp" class="install-app" type="button" hidden>Install app</button></div>
     </header>
     <section class="privacy-note" aria-label="Receipt language and privacy">
       <span class="privacy-icon" aria-hidden="true">✓</span>
@@ -43,6 +43,14 @@
     </div>
     <footer>Claims are saved to your authenticated workspace. Receipt files stay in your browser. Always verify OCR results before submitting.</footer>
   </main>
+  <dialog id="appQrDialog" class="app-qr-dialog" aria-labelledby="appQrTitle">
+    <form method="dialog"><button class="app-qr-close">Close</button></form>
+    <h2 id="appQrTitle">Install on your phone</h2>
+    <p>Scan this QR code with your phone camera to open the app. In your browser, choose Install app or Add to Home Screen.</p>
+    <img id="appQrImage" alt="QR code for the app link">
+    <p id="appQrWarning" class="app-qr-warning" hidden>This address may not be reachable from your phone. Deploy the app on a public HTTPS domain before sharing this QR code.</p>
+    <a id="appQrLink"></a>
+  </dialog>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script type="module" src="app.js"></script>

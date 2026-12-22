@@ -3,8 +3,10 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+import urllib.parse
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from http.cookiejar import CookieJar
 from pathlib import Path
 from http.server import ThreadingHTTPServer
@@ -232,6 +234,25 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(status["updateAvailable"])
         self.assertEqual(status["deployedCommit"], "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         self.assertEqual(status["latestCommit"], "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+
+    def test_app_qr_is_svg_and_only_encodes_this_app_host(self):
+        client = self.client()
+        self.register(client, "admin@example.test", "Acme")
+        target = self.base + "/"
+        response = self.request(
+            client,
+            "/api/app-qr?url=" + urllib.parse.quote(target, safe=""),
+        )
+        self.assertEqual(response.headers.get_content_type(), "image/svg+xml")
+        self.assertTrue(ET.fromstring(response.read()).tag.endswith("svg"))
+
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            self.request(
+                client,
+                "/api/app-qr?url="
+                + urllib.parse.quote("https://example.com/", safe=""),
+            )
+        self.assertEqual(error.exception.code, 400)
 
     def test_state_requires_authentication(self):
         with self.assertRaises(urllib.error.HTTPError) as error:

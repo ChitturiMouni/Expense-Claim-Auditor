@@ -1,4 +1,4 @@
-const CACHE='meridian-expense-shell-v3';
+const CACHE='meridian-expense-shell-v4';
 const FILES=['./','./index.html','./style.css','./app.js','./i18n.js','./data.js','./engine.js','./receipt.js','./demo.js','./manifest.webmanifest','./icon.svg'];
 
 self.addEventListener('install',event=>{
